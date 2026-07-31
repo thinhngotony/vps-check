@@ -142,45 +142,124 @@ kv() {
     "$BDR" "$VBAR" "$RST"
 }
 
+
+# ── OS detection ──────────────────────────────────────────────
+OSTYPE_SYS=$(uname -s)
 # ── Data collection ───────────────────────────────────────────
-OS=$(grep PRETTY_NAME /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '"' \
-  | sed 's/GNU\/Linux //;s/ ([a-z]*)$//' | cut -c1-40)
+case "$OSTYPE_SYS" in
+  Linux)
+    OS=$(grep PRETTY_NAME /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '"' \
+      | sed -E 's/GNU\/Linux //;s/ \([^)]+\)$//' | cut -c1-40)
+    CPU=$(awk -F: '/^model name/{gsub(/^[ \t]+/,"",$2); print $2; exit}' /proc/cpuinfo)
+    CORES=$(nproc)
+    ARCH=$(uname -m)
+    VIRT=$(systemd-detect-virt 2>/dev/null || echo "unknown")
+    FL=$(awk -F: '/^flags/{print $2; exit}' /proc/cpuinfo)
+    MT=$(awk '/^MemTotal/{printf "%.1f",$2/1024/1024}' /proc/meminfo)
+    MA=$(awk '/^MemAvailable/{printf "%.1f",$2/1024/1024}' /proc/meminfo)
+    SW=$(awk '/^SwapTotal/{printf "%.1f",$2/1024/1024}' /proc/meminfo); SW="${SW:-0}"
+    MPCT=$(awk '/^MemTotal/{mt=int($2/1024)} /^MemAvailable/{ma=int($2/1024)} END{printf "%d",(mt-ma)*100/mt}' /proc/meminfo)
+    DEV=$(findmnt -n -o SOURCE / 2>/dev/null | head -1)
+    BASE=$(echo "$DEV" | sed 's/[0-9]*$//;s/p[0-9]$//')
+    ROT=$(lsblk -d -o ROTA -n "$BASE" 2>/dev/null | xargs)
+    DS=$(lsblk -d -o SIZE -n "$BASE" 2>/dev/null | xargs)
+    IFACE=$(ip -4 route show default 2>/dev/null | awk '{print $5;exit}' || echo "eth0")
+    VLNS=$(grep -rl "Vulnerable" /sys/devices/system/cpu/vulnerabilities/ 2>/dev/null | wc -l)
+    AA=0; [[ -f /sys/module/apparmor/parameters/enabled ]] && [[ $(cat /sys/module/apparmor/parameters/enabled) == "Y" ]] && AA=1 || { [[ -d /sys/kernel/security/apparmor ]] && AA=1; }
+    ;;
+  Darwin)
+    OS="macOS $(sw_vers -productVersion 2>/dev/null || echo 'unknown')"
+    CPU=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo "unknown")
+    CORES=$(sysctl -n hw.ncpu 2>/dev/null || echo "1")
+    ARCH=$(sysctl -n hw.machine 2>/dev/null || uname -m)
+    VIRT="apple"
+    FL=""
+    MT=$(awk "BEGIN{printf \"%.1f\",$(sysctl -n hw.memsize 2>/dev/null || echo 0)/1024/1024/1024}")
+    vm_free=$(vm_stat | awk '/Pages free/{print $3}' | tr -d '.')
+    page_size=$(sysctl -n hw.pagesize 2>/dev/null || echo 4096)
+    vm_inactive=$(vm_stat | awk '/Pages inactive/{print $3}' | tr -d '.')
+    MA=$(awk "BEGIN{printf \"%.1f\",($vm_free + $vm_inactive) * $page_size / 1024 / 1024 / 1024}")
+    SW=$(sysctl -n vm.swapusage 2>/dev/null | awk '{gsub(/M/,""); print $6}' || echo "0")
+    MPCT=$(awk "BEGIN{if($MT>0) printf \"%.0f\",(($MT-$MA)/$MT)*100; else print 0}")
+    DEV=$(df / | awk 'NR==2{print $1}')
+    BASE="$DEV"
+    ROT="0"
+    DS=$(df -h / | awk 'NR==2{print $2}')
+    IFACE=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}' || echo "en0")
+    VLNS=0
+    AA=0
+    ;;
+  FreeBSD|OpenBSD|NetBSD)
+    OS="$OSTYPE_SYS $(uname -r)"
+    CPU=$(sysctl -n hw.model 2>/dev/null || echo "unknown")
+    CORES=$(sysctl -n hw.ncpu 2>/dev/null || echo "1")
+    ARCH=$(sysctl -n hw.machine 2>/dev/null || uname -m)
+    VIRT="unknown"
+    FL=""
+    MT=$(awk "BEGIN{printf \"%.1f\",$(sysctl -n hw.physmem 2>/dev/null || echo 0)/1024/1024/1024}")
+    MA="$MT"
+    SW=$(swapinfo -k 2>/dev/null | awk 'NR==2{printf "%.0f",$2/1024}' || echo "0")
+    MPCT=0
+    DEV=$(df / | awk 'NR==2{print $1}')
+    BASE="$DEV"
+    ROT="0"
+    DS=$(df -h / | awk 'NR==2{print $2}')
+    IFACE=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}' || echo "em0")
+    VLNS=0
+    AA=0
+    ;;
+  *)
+    OS="$(uname -s) $(uname -r)"
+    CPU="unknown"
+    CORES="1"
+    ARCH=$(uname -m)
+    VIRT="unknown"
+    FL=""
+    MT="0"
+    MA="0"
+    SW="0"
+    MPCT=0
+    DEV="unknown"
+    BASE="unknown"
+    ROT="0"
+    DS="unknown"
+    IFACE="unknown"
+    VLNS=0
+    AA=0
+    ;;
+esac
+
 NOW=$(date -u '+%Y-%m-%d %H:%M UTC')
 HOST=$(hostname -s 2>/dev/null || hostname | cut -d. -f1)
-CPU=$(awk -F: '/^model name/{gsub(/^[ \t]+/,"",$2); print $2; exit}' /proc/cpuinfo)
-CORES=$(nproc); ARCH=$(uname -m)
-VIRT=$(systemd-detect-virt 2>/dev/null || echo "unknown"); KERN=$(uname -r)
-FL=$(awk -F: '/^flags/{print $2; exit}' /proc/cpuinfo)
+KERN=$(uname -r)
+
+# CPU ISA detection (Linux x86_64 only)
 V2=1; V3=1
-for f in sse4_1 sse4_2 ssse3 popcnt cx16;          do printf '%s' "$FL" | grep -qw "$f" || V2=0; done
-for f in avx avx2 bmi1 bmi2 f16c fma lzcnt movbe xsave; do printf '%s' "$FL" | grep -qw "$f" || V3=0; done
-MT=$(awk '/^MemTotal/{printf "%.1f",$2/1024/1024}' /proc/meminfo)
-MA=$(awk '/^MemAvailable/{printf "%.1f",$2/1024/1024}' /proc/meminfo)
-SW=$(awk '/^SwapTotal/{printf "%.0f",$2/1024/1024}' /proc/meminfo); SW="${SW:-0}"
-MPCT=$(( ($(awk '/^MemTotal/{print int($2/1024)}' /proc/meminfo) -
-          $(awk '/^MemAvailable/{print int($2/1024)}' /proc/meminfo)) * 100 /
-         $(awk '/^MemTotal/{print int($2/1024)}' /proc/meminfo) ))
-DEV=$(findmnt -n -o SOURCE / 2>/dev/null | head -1)
-BASE=$(echo "$DEV" | sed 's/[0-9]*$//;s/p[0-9]$//')
-ROT=$(lsblk -d -o ROTA -n "$BASE" 2>/dev/null | xargs)
-DS=$(lsblk -d -o SIZE -n "$BASE" 2>/dev/null | xargs)
+if [[ "$OSTYPE_SYS" == "Linux" && -n "$FL" ]]; then
+  for f in sse4_1 sse4_2 ssse3 popcnt cx16;          do printf '%s' "$FL" | grep -qw "$f" || V2=0; done
+  for f in avx avx2 bmi1 bmi2 f16c fma lzcnt movbe xsave; do printf '%s' "$FL" | grep -qw "$f" || V3=0; done
+else
+  V2=0; V3=0
+fi
+
 [[ -z "$DS" ]] && DS=$(df -h / | awk 'NR==2{print $2}')
-DFREE=$(df -h / | awk 'NR==2{print $4}'); DP=$(df / | awk 'NR==2{print $5}' | tr -d '%')
-IFACE=$(ip -4 route show default 2>/dev/null | awk '{print $5;exit}' || echo "eth0")
-PIP=$(curl -4s --max-time 3 ifconfig.me 2>/dev/null || echo "N/A")
-L1=$(ping -c1 -W2 1.1.1.1 2>/dev/null | awk -F/ '/^rtt/{printf "%.0f",$5}' || echo "-")
-L8=$(ping -c1 -W2 8.8.8.8 2>/dev/null | awk -F/ '/^rtt/{printf "%.0f",$5}' || echo "-")
-DV="none"; command -v docker &>/dev/null && DV=$(docker --version 2>/dev/null | awk '{print $3}' | tr -d ',')
+DFREE=$(df -h / | awk 'NR==2{print $4}')
+DP=$(df / | awk 'NR==2{print $5}' | tr -d '%')
+PIP=$(curl -4s --max-time 3 https://ifconfig.me 2>/dev/null || echo "N/A")
+L1=$(ping -c1 -W2 1.1.1.1 2>/dev/null | awk -F/ '/^rtt|round-trip/{printf "%.0f",$5}' || echo "-")
+L8=$(ping -c1 -W2 8.8.8.8 2>/dev/null | awk -F/ '/^rtt|round-trip/{printf "%.0f",$5}' || echo "-")
+DV="none"; command -v docker &>/dev/null && DV=$(docker version --format '{{.Server.Version}}' 2>/dev/null || docker --version 2>/dev/null | awk '{print $3}' | tr -d ',')
 V6=0; V6H=0
 ip -6 addr show scope global 2>/dev/null | grep -q inet6 && V6H=1
 [[ $V6H -eq 1 ]] && curl -6s --max-time 3 -o /dev/null http://[2606:4700:4700::1111] &>/dev/null && V6=1
-VLNS=$(grep -rl "Vulnerable" /sys/devices/system/cpu/vulnerabilities/ 2>/dev/null | wc -l)
-AA=0; command -v aa-status &>/dev/null && aa-status --enabled &>/dev/null 2>&1 && AA=1
 MISSING=""
-for f in sse4_1 sse4_2 ssse3 popcnt avx avx2 bmi1 bmi2 fma f16c; do
-  printf '%s' "$FL" | grep -qw "$f" || MISSING="${MISSING} ${f}"
-done
-MISSING="${MISSING# }"; DT="SSD"; [[ "$ROT" == "1" ]] && DT="HDD"
+if [[ -n "$FL" ]]; then
+  for f in sse4_1 sse4_2 ssse3 popcnt avx avx2 bmi1 bmi2 fma f16c; do
+    printf '%s' "$FL" | grep -qw "$f" || MISSING="${MISSING} ${f}"
+  done
+fi
+MISSING="${MISSING# }"
+DT="SSD"; [[ "$ROT" == "1" ]] && DT="HDD"
 if [[ $V2 -eq 1 ]]; then VERDICT=ok;   VERDICT_MSG="CPU supports modern toolchains (Bun, Redis 7+, MongoDB 5+)"
 else                      VERDICT=fail; VERDICT_MSG="CPU too old — Bun, Redis 7+, MongoDB 5+ will not work"; fi
 
@@ -197,21 +276,33 @@ spin() {
   done
   wait "$pid" 2>/dev/null || true; printf '\r\033[K'; tput cnorm 2>/dev/null || true
 }
-[[ $TTY -eq 1 ]] && printf '\n  %s%s Disk benchmark %s 512 MB write/read + 4K IOPS%s\n' "$DGRY" "$RARROW" "$EMDASH" "$RST"
-(dd if=/dev/zero of="$TMPF" bs=1M count=512 conv=fdatasync 2>&1 | tail -1 > /tmp/.vps_w) &
-spin $! "Writing 512 MB ..."
-WR=$(cat /tmp/.vps_w 2>/dev/null); rm -f /tmp/.vps_w
-WS=$(echo "$WR" | awk '{v=$(NF-1); u=$NF; gsub(/[()]/,"",u); printf "%s %s",v,u}')
-sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
-(dd if="$TMPF" of=/dev/null bs=1M count=512 2>&1 | tail -1 > /tmp/.vps_r) &
-spin $! "Reading 512 MB ..."
-RR=$(cat /tmp/.vps_r 2>/dev/null); rm -f /tmp/.vps_r
-RS=$(echo "$RR" | awk '{v=$(NF-1); u=$NF; gsub(/[()]/,"",u); printf "%s %s",v,u}')
-(dd if="$TMPF" of=/dev/null bs=4k count=10000 iflag=direct 2>/tmp/.vps_io || true) &
-spin $! "4K random IOPS ..."
-IOR=$(cat /tmp/.vps_io 2>/dev/null); rm -f /tmp/.vps_io
-IOT=$(echo "$IOR" | grep "copied," | sed -n 's/.*copied, \([0-9.]*\) s,.*/\1/p')
-IOPS="N/A"; [[ -n "$IOT" && "$IOT" != "0" ]] && IOPS=$(awk "BEGIN{printf \"%.0f\",10000/$IOT}")
+if [[ "$OSTYPE_SYS" == "Linux" ]]; then
+  [[ $TTY -eq 1 ]] && printf '\n  %s%s Disk benchmark %s 512 MB write/read + 4K IOPS%s\n' "$DGRY" "$RARROW" "$EMDASH" "$RST"
+  (LC_ALL=C dd if=/dev/zero of="$TMPF" bs=1M count=512 conv=fdatasync 2>&1 | tail -1 > /tmp/.vps_w) &
+  spin $! "Writing 512 MB ..."
+  WR=$(cat /tmp/.vps_w 2>/dev/null); rm -f /tmp/.vps_w
+  WS=$(echo "$WR" | awk '{v=$(NF-1); u=$NF; gsub(/[()]/,"",u); printf "%s %s",v,u}')
+  sync
+  if [[ $EUID -eq 0 ]]; then
+    echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
+    CACHED=""
+  else
+    CACHED=" ${DGRY}(may be cached)${RST}"
+  fi
+  (LC_ALL=C dd if="$TMPF" of=/dev/null bs=1M count=512 2>&1 | tail -1 > /tmp/.vps_r) &
+  spin $! "Reading 512 MB ..."
+  RR=$(cat /tmp/.vps_r 2>/dev/null); rm -f /tmp/.vps_r
+  RS=$(echo "$RR" | awk '{v=$(NF-1); u=$NF; gsub(/[()]/,"",u); printf "%s %s",v,u}')
+  (LC_ALL=C dd if="$TMPF" of=/dev/null bs=4k count=10000 iflag=direct 2>/tmp/.vps_io || true) &
+  spin $! "4K random IOPS ..."
+  IOR=$(cat /tmp/.vps_io 2>/dev/null); rm -f /tmp/.vps_io
+  IOT=$(echo "$IOR" | grep "copied," | sed -n 's/.*copied, \([0-9.]*\) s,.*/\1/p')
+  IOPS="N/A"; [[ -n "$IOT" && "$IOT" != "0" ]] && IOPS=$(awk "BEGIN{printf \"%.0f\",10000/$IOT}")
+else
+  WS="(not available)"
+  RS="(not available)"
+  IOPS="(not available)"
+fi
 
 # ── Card renderers ────────────────────────────────────────────
 render_card_system() {
@@ -231,11 +322,11 @@ render_card_cpu() {
   card_top "CPU / ISA" "$CARD_W"
   kv "ISA v2"  "$(badge "$isa2_s")" "$CARD_W"
   kv "ISA v3"  "$(badge "$isa3_s")" "$CARD_W"
-  if [[ -n "$MISSING" ]]; then
-    kv "Missing" "${YLW}${MISSING}${RST}" "$CARD_W"
-  else
-    card_line "$CARD_W" "${GRN}${CHECK}${RST} ${LGRY}All required ISA flags present${RST}"
-  fi
+if [[ $V3 -eq 1 && -z "$MISSING" ]]; then
+  card_line "$CARD_W" "${GRN}${CHECK}${RST} ${LGRY}All required ISA flags present${RST}"
+elif [[ -n "$MISSING" ]]; then
+  kv "Missing" "${YLW}${MISSING}${RST}" "$CARD_W"
+fi
   card_bot "$CARD_W"
 }
 render_card_memory() {
@@ -245,7 +336,7 @@ render_card_memory() {
   kv "Usage"     "$(bar "$MPCT" "$bw")"                "$CARD_W"
   kv "Available" "${GRN}${MA} GB${RST}"                "$CARD_W"
   if [[ "$SW" -gt 0 ]]; then
-    kv "Swap" "${LGRY}${SW} MB${RST}"                  "$CARD_W"
+    kv "Swap" "${LGRY}${SW} GB${RST}"                  "$CARD_W"
   else
     kv "Swap" "${DGRY}${EMDASH}${RST}"                 "$CARD_W"
   fi
@@ -275,14 +366,14 @@ render_card_storage() {
 render_card_benchmark() {
   card_top "DISK BENCHMARK" "$CARD_W"
   kv "Write"   "${WHT}${WS}${RST}"    "$CARD_W"
-  kv "Read"    "${WHT}${RS}${RST}"    "$CARD_W"
+  kv "Read"    "${WHT}${RS}${RST}${CACHED}"    "$CARD_W"
   kv "4K IOPS" "${WHT}${IOPS}${RST}"  "$CARD_W"
   card_bot "$CARD_W"
 }
 render_card_runtime() {
   card_top "RUNTIME" "$CARD_W"
   if [[ "$DV" != "none" ]]; then
-    kv "Docker" "${GRN}${DV}${RST}  ${DGRY}${MDOT}  cgroup v2  ${MDOT}  overlayfs${RST}" "$CARD_W"
+    kv "Docker" "${GRN}${DV}${RST}" "$CARD_W"
   else
     kv "Docker" "${DGRY}not installed${RST}" "$CARD_W"
   fi
