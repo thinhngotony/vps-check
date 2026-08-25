@@ -164,7 +164,7 @@ case "$OSTYPE_SYS" in
     ROT=$(lsblk -d -o ROTA -n "$BASE" 2>/dev/null | xargs)
     DS=$(lsblk -d -o SIZE -n "$BASE" 2>/dev/null | xargs)
     IFACE=$(ip -4 route show default 2>/dev/null | awk '{print $5;exit}' || echo "eth0")
-    VLNS=$(grep -rl "Vulnerable" /sys/devices/system/cpu/vulnerabilities/ 2>/dev/null | wc -l)
+    VLNS=$(grep -rl "Vulnerable" /sys/devices/system/cpu/vulnerabilities/ 2>/dev/null | wc -l) || true
     AA=0; [[ -f /sys/module/apparmor/parameters/enabled ]] && [[ $(cat /sys/module/apparmor/parameters/enabled) == "Y" ]] && AA=1 || { [[ -d /sys/kernel/security/apparmor ]] && AA=1; }
     ;;
   Darwin)
@@ -237,7 +237,8 @@ KERN=$(uname -r)
 V2=1; V3=1
 if [[ "$OSTYPE_SYS" == "Linux" && -n "$FL" ]]; then
   for f in sse4_1 sse4_2 ssse3 popcnt cx16;          do printf '%s' "$FL" | grep -qw "$f" || V2=0; done
-  for f in avx avx2 bmi1 bmi2 f16c fma lzcnt movbe xsave; do printf '%s' "$FL" | grep -qw "$f" || V3=0; done
+  for f in avx avx2 bmi1 bmi2 f16c fma movbe xsave; do printf '%s' "$FL" | grep -qw "$f" || V3=0; done
+  printf '%s' "$FL" | grep -Eqw 'lzcnt|abm' || V3=0
 else
   V2=0; V3=0
 fi
@@ -248,15 +249,16 @@ DP=$(df / | awk 'NR==2{print $5}' | tr -d '%')
 PIP=$(curl -4s --max-time 3 https://ifconfig.me 2>/dev/null || echo "N/A")
 L1=$(ping -c1 -W2 1.1.1.1 2>/dev/null | awk -F/ '/^rtt|round-trip/{printf "%.0f",$5}' || echo "-")
 L8=$(ping -c1 -W2 8.8.8.8 2>/dev/null | awk -F/ '/^rtt|round-trip/{printf "%.0f",$5}' || echo "-")
-DV="none"; command -v docker &>/dev/null && DV=$(docker version --format '{{.Server.Version}}' 2>/dev/null || docker --version 2>/dev/null | awk '{print $3}' | tr -d ',')
+DV="none"; if command -v docker &>/dev/null; then DV=$(docker version --format '{{.Server.Version}}' 2>/dev/null) || DV=$(docker --version 2>/dev/null | awk '{print $3}' | tr -d ','); fi
 V6=0; V6H=0
 ip -6 addr show scope global 2>/dev/null | grep -q inet6 && V6H=1
 [[ $V6H -eq 1 ]] && curl -6s --max-time 3 -o /dev/null http://[2606:4700:4700::1111] &>/dev/null && V6=1
 MISSING=""
 if [[ -n "$FL" ]]; then
-  for f in sse4_1 sse4_2 ssse3 popcnt avx avx2 bmi1 bmi2 fma f16c; do
+  for f in sse4_1 sse4_2 ssse3 popcnt cx16 avx avx2 bmi1 bmi2 fma f16c movbe xsave; do
     printf '%s' "$FL" | grep -qw "$f" || MISSING="${MISSING} ${f}"
   done
+  printf '%s' "$FL" | grep -Eqw 'lzcnt|abm' || MISSING="${MISSING} lzcnt"
 fi
 MISSING="${MISSING# }"
 DT="SSD"; [[ "$ROT" == "1" ]] && DT="HDD"
@@ -335,7 +337,7 @@ render_card_memory() {
   kv "Total"     "${WHT}${MT} GB${RST}"                "$CARD_W"
   kv "Usage"     "$(bar "$MPCT" "$bw")"                "$CARD_W"
   kv "Available" "${GRN}${MA} GB${RST}"                "$CARD_W"
-  if [[ "$SW" -gt 0 ]]; then
+  if [[ "$SW" != "0" && "$SW" != "0.0" ]]; then
     kv "Swap" "${LGRY}${SW} GB${RST}"                  "$CARD_W"
   else
     kv "Swap" "${DGRY}${EMDASH}${RST}"                 "$CARD_W"

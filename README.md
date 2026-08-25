@@ -46,7 +46,7 @@ bash check-vps.sh
 ssh root@<host> -p <port> "COLUMNS=110 bash /path/to/check-vps.sh"
 
 # One-liner install
-curl -sL https://raw.githubusercontent.com/thinhngotony/vps-check/main/check-vps.sh | bash
+curl -fsSL https://raw.githubusercontent.com/thinhngotony/vps-check/master/check-vps.sh | bash
 ```
 
 ## Requirements
