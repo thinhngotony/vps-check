@@ -1,32 +1,27 @@
 #!/usr/bin/env bash
-# VPS Health Check v4 — Modern 2026 Dashboard
+# VPS Health Check v5: Compact Dashboard
 set -eo pipefail
 
 # ── Terminal ──────────────────────────────────────────────────
 TTY=0; [[ -t 1 ]] && TTY=1
 
 if [[ $TTY -eq 1 ]]; then
-  RST=$'\033[0m'; BLD=$'\033[1m'; DIM=$'\033[2m'
-  CYAN=$'\033[38;5;87m'; BLUE=$'\033[38;5;75m'
+  RST=$'\033[0m'; BLD=$'\033[1m'
+  CYAN=$'\033[38;5;87m'
   WHT=$'\033[38;5;255m';  LGRY=$'\033[38;5;252m'
   MGRY=$'\033[38;5;246m'; DGRY=$'\033[38;5;240m'
   GRN=$'\033[38;5;82m';   YLW=$'\033[38;5;214m'; RED=$'\033[38;5;197m'
   BG_GRN=$'\033[48;5;22m'; BG_RED=$'\033[48;5;52m'; BG_YLW=$'\033[48;5;58m'
   BDR=$'\033[38;5;238m'
-  CYN="$CYAN"; MAG=$'\033[38;5;177m'
 else
-  RST=''; BLD=''; DIM=''; CYAN=''; BLUE=''
+  RST=''; BLD=''; CYAN=''
   WHT=''; LGRY=''; MGRY=''; DGRY=''
   GRN=''; YLW=''; RED=''
-  BG_GRN=''; BG_RED=''; BG_YLW=''; BDR=''; CYN=''; MAG=''
+  BG_GRN=''; BG_RED=''; BG_YLW=''; BDR=''
 fi
 
 # ── Unicode symbols (must use $'...' to embed bytes in variables) ──
-MDOT=$'\xc2\xb7'          # ·  middle dot
-EMDASH=$'\xe2\x80\x94'    # —  em dash
 ELLIPSIS=$'\xe2\x80\xa6'  # …  ellipsis
-DOT_F=$'\xe2\x97\x8f'     # ●  filled circle
-DOT_E=$'\xe2\x97\x8b'     # ○  empty circle
 CHECK=$'\xe2\x9c\x93'     # ✓  check mark
 CROSS=$'\xe2\x9c\x97'     # ✗  cross mark
 WARN_S=$'\xe2\x9a\xa0'    # ⚠  warning sign
@@ -37,8 +32,11 @@ BLC=$'\xe2\x95\xb0'       # ╰  bottom-left round
 BRC=$'\xe2\x95\xaf'       # ╯  bottom-right round
 LTEE=$'\xe2\x94\x9c'      # ├  left tee
 RTEE=$'\xe2\x94\xa4'      # ┤  right tee
+TTEE=$'\xe2\x94\xac'      # ┬  top tee
+XTEE=$'\xe2\x94\xbc'      # ┼  crossing
+BTEE=$'\xe2\x94\xb4'      # ┴  bottom tee
 VBAR=$'\xe2\x94\x82'      # │  vertical bar
-DIAMOND=$'\xc2\xbb'     # » right double-angle (1 col)
+DIAMOND=$'\xc2\xbb'       # »  right double-angle
 BAR_FULL=$'\xe2\x96\x93'  # ▓  dark block
 BAR_EMPTY=$'\xe2\x96\x91' # ░  light block
 RARROW=$'\xe2\x96\xb8'    # ▸  right arrow
@@ -47,10 +45,9 @@ SPINNER=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
 # ── Layout ────────────────────────────────────────────────────
 COLS=${COLUMNS:-$(tput cols 2>/dev/null || echo 110)}
 W=$(( COLS > 120 ? 120 : COLS )); (( W < 68 )) && W=68
-CARD_W=$(( (W - 3) / 2 ))
-(( CARD_W < 32 )) && CARD_W=$(( W - 2 ))
-TWO_COL=0; (( W >= 88 )) && TWO_COL=1
-KEY_W=12; BAR_W=20
+LEFT_W=$(( (W - 3) / 2 ))
+RIGHT_W=$(( W - 3 - LEFT_W ))
+BAR_W=$(( W >= 100 ? 14 : 8 ))
 
 # ── Helpers ───────────────────────────────────────────────────
 repeat() {
@@ -83,21 +80,13 @@ badge() {
     *)       printf '%s' "$1" ;;
   esac
 }
-dot() {
-  case "$1" in
-    ok|pass) printf '%s%s%s' "$GRN"  "$DOT_F" "$RST" ;;
-    fail)    printf '%s%s%s' "$RED"  "$DOT_F" "$RST" ;;
-    warn)    printf '%s%s%s' "$YLW"  "$DOT_F" "$RST" ;;
-    na)      printf '%s%s%s' "$DGRY" "$DOT_E" "$RST" ;;
-  esac
-}
 bar() {
   local pct=$1 w=${2:-$BAR_W}
   (( pct < 0   )) && pct=0; (( pct > 100 )) && pct=100
   local filled=$(( pct * w / 100 )) col="$GRN" i
   (( pct >= 85 )) && col="$RED"; (( pct >= 65 && pct < 85 )) && col="$YLW"
   printf '%s' "$col"
-  for ((i=0;i<filled;i++)); do printf '%s' "$BAR_FULL";  done
+  for ((i=0;i<filled;i++)); do printf '%s' "$BAR_FULL"; done
   printf '%s' "$DGRY"
   for ((i=filled;i<w;i++)); do printf '%s' "$BAR_EMPTY"; done
   printf '%s %s%3d%%%s' "$RST" "$LGRY" "$pct" "$RST"
@@ -112,34 +101,48 @@ chip() {
   esac
   printf '%s%s %s%s' "$col" "$icon" "$label" "$RST"
 }
-
-# ── Card primitives  (each line = exactly <width> visible chars) ──
-# card_top : TL HBAR sp DIAMOND sp TITLE sp HBAR...HBAR TR  = 7+|title|+dash
-# card_bot : BLC HBAR...HBAR BRC                            = 1+(w-2)+1
-# card_line: VBAR inner(w-2 chars) VBAR                     = 1+inner+1
-# kv       : VBAR sp KEY(KEY_W) sp VALUE(val_w) VBAR        = 4+KEY_W+val_w
-card_top() {
-  local title="$1" width="$2"
-  local dash=$(( width - ${#title} - 7 )); (( dash < 1 )) && dash=1
-  printf '%s%s%s %s%s %s%s%s%s\n' \
+cell() {
+  local text="$1" width="$2"
+  printf '%s ' "$(rpad " $(trunc_vis "$text" $((width-2)))" "$((width-1))")"
+}
+frame_top() {
+  local title="$1" dash=$(( W - ${#1} - 7 ))
+  (( dash < 1 )) && dash=1
+  printf '%s%s%s %s%s %s%s%s\n' \
     "$BDR" "$TL$HBAR" "$CYAN$BLD" "$DIAMOND $title" "$RST$BDR" \
     "$(repeat "$HBAR" "$dash")$TR" "$RST"
 }
-card_bot() {
-  printf '%s%s%s%s%s\n' "$BDR" "$BLC" "$(repeat "$HBAR" "$(($1-2))")" "$BRC" "$RST"
+frame_line() {
+  printf '%s%s%s\n' "$BDR$VBAR$RST" "$(cell "$1" $((W-2)))" "$BDR$VBAR$RST"
 }
-card_line() {
-  local width="$1" text="$2" inner=$(( $1 - 2 ))
-  printf '%s%s%s%s%s%s\n' "$BDR" "$VBAR" "$RST" \
-    "$(rpad " $(trunc_vis "$text" $((inner-1)))" "$inner")" "$BDR$VBAR$RST"
+frame_spread() {
+  local left="$1" right="$2" content=$(( W - 4 )) rl max_left ll gap spaces
+  rl=$(vislen "$right")
+  max_left=$(( content - rl - 1 )); (( max_left < 1 )) && max_left=1
+  left=$(trunc_vis "$left" "$max_left")
+  ll=$(vislen "$left")
+  gap=$(( content - ll - rl )); (( gap < 1 )) && gap=1
+  printf -v spaces '%*s' "$gap" ''
+  frame_line "${left}${spaces}${right}"
 }
-kv() {
-  local key="$1" value="$2" width="$3" inner=$(( $3 - 2 ))
-  local val_w=$(( inner - KEY_W - 2 ))
-  printf '%s%s%s %s %s%s%s%s\n' "$BDR" "$VBAR" "$RST" \
-    "$(rpad "${MGRY}${key}${RST}" "$KEY_W")" \
-    "$(rpad "$(trunc_vis "$value" "$val_w")" "$val_w")" \
-    "$BDR" "$VBAR" "$RST"
+rule_segment() {
+  local title="$1" width="$2" dash
+  dash=$(( width - ${#title} - 3 )); (( dash < 1 )) && dash=1
+  printf '%s%s %s%s %s' "$BDR$HBAR" "$CYAN$BLD" "$title" "$RST$BDR" "$(repeat "$HBAR" "$dash")"
+}
+split_heading() {
+  local joint=${3:-$XTEE}
+  printf '%s%s%s%s%s%s\n' "$BDR$LTEE" \
+    "$(rule_segment "$1" "$LEFT_W")" "$joint" \
+    "$(rule_segment "$2" "$RIGHT_W")" "$RTEE$RST"
+}
+split_line() {
+  printf '%s%s%s%s%s\n' "$BDR$VBAR$RST" "$(cell "$1" "$LEFT_W")" \
+    "$BDR$VBAR$RST" "$(cell "$2" "$RIGHT_W")" "$BDR$VBAR$RST"
+}
+frame_bottom() {
+  printf '%s%s%s%s%s%s%s\n' "$BDR" "$BLC" "$(repeat "$HBAR" "$LEFT_W")" \
+    "$BTEE" "$(repeat "$HBAR" "$RIGHT_W")" "$BRC" "$RST"
 }
 
 
@@ -179,7 +182,7 @@ case "$OSTYPE_SYS" in
     page_size=$(sysctl -n hw.pagesize 2>/dev/null || echo 4096)
     vm_inactive=$(vm_stat | awk '/Pages inactive/{print $3}' | tr -d '.')
     MA=$(awk "BEGIN{printf \"%.1f\",($vm_free + $vm_inactive) * $page_size / 1024 / 1024 / 1024}")
-    SW=$(sysctl -n vm.swapusage 2>/dev/null | awk '{gsub(/M/,""); print $6}' || echo "0")
+    SW=$(sysctl -n vm.swapusage 2>/dev/null | awk '{gsub(/M/,"",$6); printf "%.1f",$6/1024}' || echo "0")
     MPCT=$(awk "BEGIN{if($MT>0) printf \"%.0f\",(($MT-$MA)/$MT)*100; else print 0}")
     DEV=$(df / | awk 'NR==2{print $1}')
     BASE="$DEV"
@@ -198,7 +201,7 @@ case "$OSTYPE_SYS" in
     FL=""
     MT=$(awk "BEGIN{printf \"%.1f\",$(sysctl -n hw.physmem 2>/dev/null || echo 0)/1024/1024/1024}")
     MA="$MT"
-    SW=$(swapinfo -k 2>/dev/null | awk 'NR==2{printf "%.0f",$2/1024}' || echo "0")
+    SW=$(swapinfo -k 2>/dev/null | awk 'NR==2{printf "%.1f",$2/1024/1024}' || echo "0")
     MPCT=0
     DEV=$(df / | awk 'NR==2{print $1}')
     BASE="$DEV"
@@ -263,7 +266,7 @@ fi
 MISSING="${MISSING# }"
 DT="SSD"; [[ "$ROT" == "1" ]] && DT="HDD"
 if [[ $V2 -eq 1 ]]; then VERDICT=ok;   VERDICT_MSG="CPU supports modern toolchains (Bun, Redis 7+, MongoDB 5+)"
-else                      VERDICT=fail; VERDICT_MSG="CPU too old — Bun, Redis 7+, MongoDB 5+ will not work"; fi
+else                      VERDICT=fail; VERDICT_MSG="CPU too old: Bun, Redis 7+, MongoDB 5+ will not work"; fi
 
 # ── Disk benchmark ────────────────────────────────────────────
 TMPF=$(mktemp /tmp/vpscheck_XXXXXX); trap 'rm -f "$TMPF"' EXIT
@@ -278,18 +281,16 @@ spin() {
   done
   wait "$pid" 2>/dev/null || true; printf '\r\033[K'; tput cnorm 2>/dev/null || true
 }
+CACHE_DROPPED=0
 if [[ "$OSTYPE_SYS" == "Linux" ]]; then
-  [[ $TTY -eq 1 ]] && printf '\n  %s%s Disk benchmark %s 512 MB write/read + 4K IOPS%s\n' "$DGRY" "$RARROW" "$EMDASH" "$RST"
+  [[ $TTY -eq 1 ]] && printf '\n  %s%s Disk benchmark - 512 MB write/read + 4K IOPS%s\n' "$DGRY" "$RARROW" "$RST"
   (LC_ALL=C dd if=/dev/zero of="$TMPF" bs=1M count=512 conv=fdatasync 2>&1 | tail -1 > /tmp/.vps_w) &
   spin $! "Writing 512 MB ..."
   WR=$(cat /tmp/.vps_w 2>/dev/null); rm -f /tmp/.vps_w
   WS=$(echo "$WR" | awk '{v=$(NF-1); u=$NF; gsub(/[()]/,"",u); printf "%s %s",v,u}')
   sync
-  if [[ $EUID -eq 0 ]]; then
-    echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
-    CACHED=""
-  else
-    CACHED=" ${DGRY}(may be cached)${RST}"
+  if [[ $EUID -eq 0 ]] && printf '3\n' 2>/dev/null > /proc/sys/vm/drop_caches; then
+    CACHE_DROPPED=1
   fi
   (LC_ALL=C dd if="$TMPF" of=/dev/null bs=1M count=512 2>&1 | tail -1 > /tmp/.vps_r) &
   spin $! "Reading 512 MB ..."
@@ -306,177 +307,94 @@ else
   IOPS="(not available)"
 fi
 
-# ── Card renderers ────────────────────────────────────────────
-render_card_system() {
-  card_top "SYSTEM" "$CARD_W"
-  kv "Host"   "${BLD}${WHT}${HOST}${RST}"                                       "$CARD_W"
-  kv "OS"     "${LGRY}${OS}${RST}"                                              "$CARD_W"
-  kv "CPU"    "${LGRY}$(echo "$CPU" | cut -c1-$((CARD_W-KEY_W-5)))${RST}"       "$CARD_W"
-  kv "Cores"  "${WHT}${CORES}${RST} ${DGRY}x${RST} ${MGRY}${ARCH}${RST}"       "$CARD_W"
-  kv "Virt"   "${MGRY}${VIRT}${RST}"                                            "$CARD_W"
-  kv "Kernel" "${DGRY}$(echo "$KERN" | cut -c1-$((CARD_W-KEY_W-5)))${RST}"      "$CARD_W"
-  card_bot "$CARD_W"
-}
-render_card_cpu() {
-  local isa2_s isa3_s
-  [[ $V2 -eq 1 ]] && isa2_s=ok || isa2_s=fail
-  [[ $V3 -eq 1 ]] && isa3_s=ok || isa3_s=fail
-  card_top "CPU / ISA" "$CARD_W"
-  kv "ISA v2"  "$(badge "$isa2_s")" "$CARD_W"
-  kv "ISA v3"  "$(badge "$isa3_s")" "$CARD_W"
-if [[ $V3 -eq 1 && -z "$MISSING" ]]; then
-  card_line "$CARD_W" "${GRN}${CHECK}${RST} ${LGRY}All required ISA flags present${RST}"
-elif [[ -n "$MISSING" ]]; then
-  kv "Missing" "${YLW}${MISSING}${RST}" "$CARD_W"
-fi
-  card_bot "$CARD_W"
-}
-render_card_memory() {
-  local bw=$(( CARD_W - KEY_W - 9 )); (( bw < 5 )) && bw=5
-  card_top "MEMORY" "$CARD_W"
-  kv "Total"     "${WHT}${MT} GB${RST}"                "$CARD_W"
-  kv "Usage"     "$(bar "$MPCT" "$bw")"                "$CARD_W"
-  kv "Available" "${GRN}${MA} GB${RST}"                "$CARD_W"
-  if [[ "$SW" != "0" && "$SW" != "0.0" ]]; then
-    kv "Swap" "${LGRY}${SW} GB${RST}"                  "$CARD_W"
-  else
-    kv "Swap" "${DGRY}${EMDASH}${RST}"                 "$CARD_W"
-  fi
-  card_bot "$CARD_W"
-}
-render_card_network() {
-  local v4 v6
-  v4="$(dot ok) ${WHT}${PIP}${RST}"
-  if   [[ $V6  -eq 1 ]]; then v6="$(dot ok)   ${LGRY}working${RST}"
-  elif [[ $V6H -eq 1 ]]; then v6="$(dot warn)  ${YLW}assigned, no egress${RST}"
-  else                        v6="$(dot na)   ${DGRY}not available${RST}"; fi
-  card_top "NETWORK" "$CARD_W"
-  kv "Interface" "${MGRY}${IFACE}${RST}"                                             "$CARD_W"
-  kv "IPv4"      "$v4"                                                                "$CARD_W"
-  kv "IPv6"      "$v6"                                                                "$CARD_W"
-  kv "Latency"   "${DGRY}CF${RST} ${WHT}${L1}ms${RST}  ${DGRY}${MDOT}${RST}  ${DGRY}Google${RST} ${WHT}${L8}ms${RST}" "$CARD_W"
-  card_bot "$CARD_W"
-}
-render_card_storage() {
-  local bw=$(( CARD_W - KEY_W - 9 )); (( bw < 5 )) && bw=5
-  card_top "STORAGE" "$CARD_W"
-  kv "Device" "${WHT}${DS}${RST}  ${DGRY}${DT}${RST}"      "$CARD_W"
-  kv "Usage"  "$(bar "$DP" "$bw")"                           "$CARD_W"
-  kv "Free"   "${GRN}${DFREE}${RST}"                         "$CARD_W"
-  card_bot "$CARD_W"
-}
-render_card_benchmark() {
-  card_top "DISK BENCHMARK" "$CARD_W"
-  kv "Write"   "${WHT}${WS}${RST}"    "$CARD_W"
-  kv "Read"    "${WHT}${RS}${RST}${CACHED}"    "$CARD_W"
-  kv "4K IOPS" "${WHT}${IOPS}${RST}"  "$CARD_W"
-  card_bot "$CARD_W"
-}
-render_card_runtime() {
-  card_top "RUNTIME" "$CARD_W"
-  if [[ "$DV" != "none" ]]; then
-    kv "Docker" "${GRN}${DV}${RST}" "$CARD_W"
-  else
-    kv "Docker" "${DGRY}not installed${RST}" "$CARD_W"
-  fi
-  card_bot "$CARD_W"
-}
-render_card_security() {
-  local aa_line vc
-  [[ $VLNS -eq 0 ]] && vc="$GRN" || vc="$YLW"
-  if [[ $AA -eq 1 ]]; then aa_line="$(dot ok)  ${GRN}AppArmor enabled${RST}"
-  else                      aa_line="$(dot warn)  ${YLW}AppArmor off / unavailable${RST}"; fi
-  card_top "SECURITY" "$CARD_W"
-  kv "CPU vulns" "${vc}${VLNS}${RST} ${DGRY}reported${RST}" "$CARD_W"
-  card_line "$CARD_W" "$aa_line"
-  card_bot "$CARD_W"
-}
+# ── Compact dashboard ─────────────────────────────────────────
+render_dashboard() {
+  local isa2_s isa3_s net_s v6_s docker_s aa_s verdict_col vuln_col
+  local flags_line v6_line docker_line aa_line swap_line cache_note memory_summary google_label verdict_message
 
-# ── Banner ────────────────────────────────────────────────────
-render_banner() {
-  local inner=$(( W - 2 ))
-  # Title line
-  local title="VPS HEALTH CHECK"
-  local dash=$(( W - ${#title} - 7 )); (( dash < 1 )) && dash=1
-  printf '%s%s%s %s%s %s%s%s%s%s\n' \
-    "$BDR" "$TL$HBAR" \
-    "$CYAN$BLD" "$DIAMOND $title" "$RST$BDR" \
-    "$(repeat "$HBAR" "$dash")" "$TR" "" "" "$RST"
-  # Info + right-aligned timestamp
-  local lc="${BLD}${WHT}${HOST}${RST}  ${BDR}${MDOT}${RST}  ${LGRY}${OS}${RST}  ${BDR}${MDOT}${RST}  ${LGRY}${VIRT}${RST}  ${BDR}${MDOT}${RST}  ${MGRY}${CORES} cores${RST}"
-  local rc="${DGRY}${NOW}${RST}"
-  local ll; ll=$(vislen "$lc"); local rl; rl=$(vislen "$rc")
-  local gap=$(( inner - ll - rl - 2 )); (( gap < 1 )) && gap=1
-  printf '%s%s%s %s%*s%s %s%s%s\n' \
-    "$BDR" "$VBAR" "$RST" "$lc" "$gap" "" "$rc" "$BDR$VBAR" "" "$RST"
-  # Divider
-  printf '%s%s%s%s%s\n' "$BDR" "$LTEE" "$(repeat "$HBAR" "$inner")" "$RTEE" "$RST"
-  # Status line
-  local bvis sc
-  case "$VERDICT" in
-    ok)   bvis="${BG_GRN}${BLD}${GRN}  OK  ${RST}"; sc="$GRN" ;;
-    fail) bvis="${BG_RED}${BLD}${RED} FAIL ${RST}"; sc="$RED"  ;;
-    *)    bvis="${BG_YLW}${BLD}${YLW} WARN ${RST}"; sc="$YLW"  ;;
-  esac
-  local sline="${bvis}  ${sc}${VERDICT_MSG}${RST}"
-  printf '%s%s%s%s%s%s\n' "$BDR" "$VBAR" "$RST" \
-    "$(rpad " $(trunc_vis "$sline" $((inner-1)))" "$inner")" "$BDR$VBAR" "$RST"
-  # Bottom
-  printf '%s%s%s%s%s\n' "$BDR" "$BLC" "$(repeat "$HBAR" "$inner")" "$BRC" "$RST"
-}
-
-# ── Footer summary ────────────────────────────────────────────
-render_footer() {
-  local sep="  ${BDR}${MDOT}${RST}  "
-  local isa2_s isa3_s net_s v6_s docker_s aa_s
   [[ $V2 -eq 1 ]]       && isa2_s=ok   || isa2_s=fail
   [[ $V3 -eq 1 ]]       && isa3_s=ok   || isa3_s=fail
   [[ "$PIP" != "N/A" ]] && net_s=ok    || net_s=fail
   [[ $V6 -eq 1 ]]       && v6_s=ok     || { [[ $V6H -eq 1 ]] && v6_s=warn || v6_s=na; }
   [[ "$DV" != "none" ]] && docker_s=ok || docker_s=na
-  [[ $AA -eq 1 ]]        && aa_s=ok    || aa_s=warn
-  local row
-  row="$(chip "ISA-v2" "$isa2_s")${sep}$(chip "ISA-v3" "$isa3_s")${sep}$(chip "Network" "$net_s")${sep}$(chip "IPv6" "$v6_s")${sep}$(chip "Docker" "$docker_s")${sep}$(chip "AppArmor" "$aa_s")"
-  printf '%s%s%s\n' "$BDR" "$(repeat "$HBAR" "$W")" "$RST"
-  printf '  %s\n' "$row"
-  printf '%s%s%s\n' "$BDR" "$(repeat "$HBAR" "$W")" "$RST"
-}
+  [[ $AA -eq 1 ]]       && aa_s=ok     || aa_s=warn
 
-# ── Two-column layout ─────────────────────────────────────────
-join_cards() {
-  local left_fn=$1 right_fn=$2 lf rf
-  lf=$(mktemp /tmp/vpscard_l.XXXXXX); rf=$(mktemp /tmp/vpscard_r.XXXXXX)
-  "$left_fn" > "$lf"
-  [[ -n "$right_fn" ]] && "$right_fn" > "$rf" || : > "$rf"
-  local left_lines right_lines i ll rl lc rc max
-  mapfile -t left_lines  < "$lf"; mapfile -t right_lines < "$rf"
-  lc=${#left_lines[@]}; rc=${#right_lines[@]}
-  max=$lc; (( rc > max )) && max=$rc
-  for ((i=0;i<max;i++)); do
-    ll=${left_lines[$i]:-}; rl=${right_lines[$i]:-}
-    if   [[ -n "$ll" && -n "$rl" ]]; then printf '%s  %s\n' "$(rpad "$ll" "$CARD_W")" "$rl"
-    elif [[ -n "$ll" ]];              then printf '%s\n' "$ll"
-    elif [[ -n "$rl" ]];              then printf '%*s  %s\n' "$CARD_W" '' "$rl"; fi
-  done
-  rm -f "$lf" "$rf"
+  case "$VERDICT" in
+    ok)   verdict_col="$GRN" ;;
+    fail) verdict_col="$RED" ;;
+    *)    verdict_col="$YLW" ;;
+  esac
+  if [[ $V3 -eq 1 && -z "$MISSING" ]]; then
+    flags_line="${GRN}${CHECK}${RST} ${LGRY}All required ISA flags present${RST}"
+  elif [[ -n "$MISSING" ]]; then
+    flags_line="${YLW}Missing${RST} ${MISSING}"
+  else
+    flags_line="${DGRY}ISA flags unavailable${RST}"
+  fi
+  if [[ $V6 -eq 1 ]]; then
+    v6_line="${GRN}${CHECK}${RST} working"
+  elif [[ $V6H -eq 1 ]]; then
+    v6_line="${YLW}${WARN_S}${RST} no egress"
+  else
+    v6_line="${DGRY}-- unavailable${RST}"
+  fi
+  if [[ "$DV" != "none" ]]; then docker_line="${GRN}${DV}${RST}"
+  else docker_line="${DGRY}not installed${RST}"; fi
+  if [[ $AA -eq 1 ]]; then aa_line="${GRN}${CHECK}${RST} enabled"
+  else aa_line="${YLW}${WARN_S}${RST} off"; fi
+  [[ $VLNS -eq 0 ]] && vuln_col="$GRN" || vuln_col="$YLW"
+  if [[ "$SW" != "0" && "$SW" != "0.0" ]]; then swap_line="${LGRY}${SW} GB${RST}"
+  else swap_line="${DGRY}-${RST}"; fi
+  if [[ "$OSTYPE_SYS" == "Linux" ]]; then
+    [[ $CACHE_DROPPED -eq 1 ]] && cache_note="cache dropped" || cache_note="may be cached"
+  else
+    cache_note="not benchmarked"
+  fi
+  if (( W < 88 )); then
+    memory_summary="Total ${WHT}${MT}G${RST}  Avail ${GRN}${MA}G${RST}"
+    google_label="G"
+  else
+    memory_summary="Total ${WHT}${MT} GB${RST}  Available ${GRN}${MA} GB${RST}"
+    google_label="Google"
+  fi
+  verdict_message="$VERDICT_MSG"
+  if (( W < 70 )); then
+    [[ "$VERDICT" == "ok" ]] && verdict_message="Modern toolchain CPU support" || verdict_message="CPU lacks modern ISA support"
+  fi
+
+  frame_top "VPS HEALTH CHECK"
+  frame_spread "${BLD}${WHT}${HOST}${RST}  ${LGRY}${OS}${RST}  ${MGRY}${VIRT}${RST}  ${MGRY}${CORES} cores${RST}" "${DGRY}${NOW}${RST}"
+  frame_line "$(badge "$VERDICT")  ${verdict_col}${verdict_message}${RST}"
+
+  split_heading "SYSTEM" "MEMORY" "$TTEE"
+  split_line "${MGRY}CPU${RST}  ${LGRY}${CPU}${RST}" "$memory_summary"
+  split_line "${MGRY}Arch${RST} ${WHT}${ARCH}${RST}  ${MGRY}Cores${RST} ${WHT}${CORES}${RST}  ${MGRY}Virt${RST} ${LGRY}${VIRT}${RST}" \
+    "${MGRY}Used${RST}  $(bar "$MPCT")"
+  split_line "${MGRY}Kernel${RST}  ${DGRY}${KERN}${RST}" "${MGRY}Swap${RST}  $swap_line"
+
+  split_heading "CPU / ISA" "NETWORK"
+  split_line "$(chip "ISA-v2" "$isa2_s")  $(chip "ISA-v3" "$isa3_s")" \
+    "${MGRY}${IFACE}${RST}  ${MGRY}IPv4${RST} ${WHT}${PIP}${RST}"
+  split_line "$flags_line" \
+    "${MGRY}IPv6${RST} $v6_line  ${MGRY}CF${RST} ${WHT}${L1}ms${RST}  ${MGRY}${google_label}${RST} ${WHT}${L8}ms${RST}"
+
+  split_heading "STORAGE" "DISK BENCHMARK"
+  split_line "${WHT}${DS}${RST} ${DGRY}${DT}${RST}  ${MGRY}Free${RST} ${GRN}${DFREE}${RST}" \
+    "${MGRY}Write${RST} ${WHT}${WS}${RST}  ${MGRY}Read${RST} ${WHT}${RS}${RST}"
+  split_line "${MGRY}Used${RST}  $(bar "$DP")" \
+    "${MGRY}4K IOPS${RST} ${WHT}${IOPS}${RST}  ${DGRY}${cache_note}${RST}"
+
+  split_heading "RUNTIME" "SECURITY"
+  split_line "${MGRY}Docker${RST} $docker_line" \
+    "${MGRY}CPU vulns${RST} ${vuln_col}${VLNS}${RST}  ${MGRY}AppArmor${RST} $aa_line"
+  frame_bottom
+
+  printf '  %s  %s  %s  %s  %s  %s\n' \
+    "$(chip "ISA-v2" "$isa2_s")" "$(chip "ISA-v3" "$isa3_s")" \
+    "$(chip "Network" "$net_s")" "$(chip "IPv6" "$v6_s")" \
+    "$(chip "Docker" "$docker_s")" "$(chip "AppArmor" "$aa_s")"
 }
 
 # ── Render ────────────────────────────────────────────────────
 [[ $TTY -eq 1 ]] && clear
-printf '\n'
-render_banner
-printf '\n'
-if [[ $TWO_COL -eq 1 ]]; then
-  join_cards render_card_system  render_card_memory;    printf '\n'
-  join_cards render_card_cpu     render_card_network;   printf '\n'
-  join_cards render_card_storage render_card_benchmark; printf '\n'
-  join_cards render_card_runtime render_card_security
-else
-  render_card_system;    printf '\n'; render_card_cpu;       printf '\n'
-  render_card_memory;    printf '\n'; render_card_network;   printf '\n'
-  render_card_storage;   printf '\n'; render_card_benchmark; printf '\n'
-  render_card_runtime;   printf '\n'; render_card_security
-fi
-printf '\n'
-render_footer
-printf '\n'
+render_dashboard
