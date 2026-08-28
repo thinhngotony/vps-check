@@ -1,0 +1,261 @@
+{
+  "version": "1.0.0",
+  "project": {
+    "name": "vps-check",
+    "languages": [
+      "markdown",
+      "shell"
+    ],
+    "frameworks": [],
+    "description": "A compact, single-file Bash dashboard for VPS health inspection with a 256-color UI, disk benchmark, and at-a-glance health summary.",
+    "analyzedAt": "2026-08-27T16:03:45.804Z",
+    "gitCommitHash": "a307756237ec5f9c66787c898ac2f073e18ef83c"
+  },
+  "nodes": [
+    {
+      "id": "document:README.md",
+      "type": "document",
+      "name": "README.md",
+      "filePath": "README.md",
+      "summary": "Introduces vps-check and documents its dashboard, dependencies, commands, reported health groups, responsive terminal layout, and planned enhancements.",
+      "tags": [
+        "documentation",
+        "entry-point",
+        "usage",
+        "health-monitoring"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "file:check-vps.sh",
+      "type": "file",
+      "name": "check-vps.sh",
+      "filePath": "check-vps.sh",
+      "summary": "Collects host, CPU and ISA, memory, networking, storage, runtime, and security data across Linux, macOS, and BSD; benchmarks disk I/O on Linux, then renders a width-adaptive 256-color dashboard.",
+      "tags": [
+        "entry-point",
+        "monitoring",
+        "system-inspection",
+        "terminal-ui",
+        "benchmarking"
+      ],
+      "complexity": "complex",
+      "languageNotes": "Uses Bash arrays, arithmetic, ANSI escape sequences, and OS-specific command branches; Linux disk benchmarks run as background jobs coordinated by a spinner."
+    },
+    {
+      "id": "function:check-vps.sh:bar",
+      "type": "function",
+      "name": "bar",
+      "filePath": "check-vps.sh",
+      "lineRange": [
+        83,
+        93
+      ],
+      "summary": "Clamps a percentage and renders a fixed-width ANSI usage bar, choosing green, amber, or red based on utilization thresholds.",
+      "tags": [
+        "utility",
+        "visualization",
+        "terminal-ui",
+        "health-status"
+      ],
+      "complexity": "simple"
+    },
+    {
+      "id": "function:check-vps.sh:chip",
+      "type": "function",
+      "name": "chip",
+      "filePath": "check-vps.sh",
+      "lineRange": [
+        94,
+        103
+      ],
+      "summary": "Formats a labeled health-state indicator with a matching check, failure, warning, or unavailable icon and color.",
+      "tags": [
+        "utility",
+        "terminal-ui",
+        "status-indicator"
+      ],
+      "complexity": "simple"
+    },
+    {
+      "id": "function:check-vps.sh:frame_spread",
+      "type": "function",
+      "name": "frame_spread",
+      "filePath": "check-vps.sh",
+      "lineRange": [
+        118,
+        127
+      ],
+      "summary": "Fits left- and right-aligned content into one framed row by measuring visible width, truncating the left side, and inserting a computed gap.",
+      "tags": [
+        "utility",
+        "terminal-ui",
+        "responsive-layout",
+        "formatting"
+      ],
+      "complexity": "simple"
+    },
+    {
+      "id": "function:check-vps.sh:spin",
+      "type": "function",
+      "name": "spin",
+      "filePath": "check-vps.sh",
+      "lineRange": [
+        273,
+        283
+      ],
+      "summary": "Waits for a background benchmark process, showing and then cleaning up an animated TTY spinner while remaining silent for piped output.",
+      "tags": [
+        "utility",
+        "terminal-ui",
+        "progress-indicator",
+        "process-control"
+      ],
+      "complexity": "simple"
+    },
+    {
+      "id": "function:check-vps.sh:render_dashboard",
+      "type": "function",
+      "name": "render_dashboard",
+      "filePath": "check-vps.sh",
+      "lineRange": [
+        311,
+        396
+      ],
+      "summary": "Maps collected metrics into health states and responsive labels, then renders the eight dashboard groups plus the consolidated status footer.",
+      "tags": [
+        "terminal-ui",
+        "monitoring",
+        "visualization",
+        "health-summary"
+      ],
+      "complexity": "moderate"
+    }
+  ],
+  "edges": [
+    {
+      "source": "document:README.md",
+      "target": "file:check-vps.sh",
+      "type": "documents",
+      "direction": "forward",
+      "weight": 0.5
+    },
+    {
+      "source": "file:check-vps.sh",
+      "target": "function:check-vps.sh:bar",
+      "type": "contains",
+      "direction": "forward",
+      "weight": 1
+    },
+    {
+      "source": "file:check-vps.sh",
+      "target": "function:check-vps.sh:chip",
+      "type": "contains",
+      "direction": "forward",
+      "weight": 1
+    },
+    {
+      "source": "file:check-vps.sh",
+      "target": "function:check-vps.sh:frame_spread",
+      "type": "contains",
+      "direction": "forward",
+      "weight": 1
+    },
+    {
+      "source": "file:check-vps.sh",
+      "target": "function:check-vps.sh:spin",
+      "type": "contains",
+      "direction": "forward",
+      "weight": 1
+    },
+    {
+      "source": "file:check-vps.sh",
+      "target": "function:check-vps.sh:render_dashboard",
+      "type": "contains",
+      "direction": "forward",
+      "weight": 1
+    },
+    {
+      "source": "function:check-vps.sh:render_dashboard",
+      "target": "function:check-vps.sh:bar",
+      "type": "calls",
+      "direction": "forward",
+      "weight": 0.8
+    },
+    {
+      "source": "function:check-vps.sh:render_dashboard",
+      "target": "function:check-vps.sh:chip",
+      "type": "calls",
+      "direction": "forward",
+      "weight": 0.8
+    },
+    {
+      "source": "function:check-vps.sh:render_dashboard",
+      "target": "function:check-vps.sh:frame_spread",
+      "type": "calls",
+      "direction": "forward",
+      "weight": 0.8
+    }
+  ],
+  "layers": [
+    {
+      "id": "layer:runtime",
+      "name": "VPS Dashboard Runtime",
+      "description": "The Bash entry point gathers VPS health metrics, benchmarks storage, and renders the adaptive terminal dashboard.",
+      "nodeIds": [
+        "file:check-vps.sh"
+      ]
+    },
+    {
+      "id": "layer:documentation",
+      "name": "Documentation",
+      "description": "The README explains the VPS dashboard's requirements, commands, health groups, terminal behavior, and planned enhancements.",
+      "nodeIds": [
+        "document:README.md"
+      ]
+    }
+  ],
+  "tour": [
+    {
+      "order": 1,
+      "title": "Project Overview",
+      "description": "Start with README.md to learn why vps-check exists: it is a compact, single-file Bash dashboard for at-a-glance VPS health inspection. Its feature and usage sections establish the health groups, terminal behavior, and supported invocation paths that frame the runtime tour.",
+      "nodeIds": [
+        "document:README.md"
+      ]
+    },
+    {
+      "order": 2,
+      "title": "Runtime Entry Point",
+      "description": "The documented commands all lead to check-vps.sh, the repository's sole runtime file and the center of the VPS Dashboard Runtime layer. Read it next as the end-to-end execution path that gathers measurements, benchmarks storage, and produces the final display.",
+      "nodeIds": [
+        "file:check-vps.sh"
+      ]
+    },
+    {
+      "order": 3,
+      "title": "Health Data Collection",
+      "description": "Within that runtime path, focus on how host, CPU and ISA, memory, networking, storage, runtime, and security data are collected across Linux, macOS, and BSD. This stage supplies the facts consumed by the rendering and summary work in the next step.",
+      "nodeIds": [
+        "file:check-vps.sh"
+      ]
+    },
+    {
+      "order": 4,
+      "title": "Benchmark and Dashboard",
+      "description": "Building on those measurements, the script runs Linux disk I/O checks and renders a width-adaptive 256-color dashboard. Understanding this transition from raw metrics to a compact health view explains the project's main design goal.",
+      "nodeIds": [
+        "file:check-vps.sh"
+      ]
+    },
+    {
+      "order": 5,
+      "title": "Operational Usage",
+      "description": "Return to the README alongside the script to connect the documented direct, SSH, and streamed invocations to the same runtime flow. The TTY-aware output contract explains why interactive sessions receive color while piped usage stays readable as plain text.",
+      "nodeIds": [
+        "document:README.md",
+        "file:check-vps.sh"
+      ]
+    }
+  ]
+}

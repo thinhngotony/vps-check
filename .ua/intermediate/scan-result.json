@@ -1,0 +1,30 @@
+{
+  "name": "vps-check",
+  "description": "A compact, single-file Bash dashboard for VPS health inspection with a 256-color UI, disk benchmark, and at-a-glance health summary.",
+  "languages": [
+    "markdown",
+    "shell"
+  ],
+  "frameworks": [],
+  "files": [
+    {
+      "path": "README.md",
+      "language": "markdown",
+      "sizeLines": 96,
+      "fileCategory": "docs"
+    },
+    {
+      "path": "check-vps.sh",
+      "language": "shell",
+      "sizeLines": 400,
+      "fileCategory": "script"
+    }
+  ],
+  "totalFiles": 2,
+  "filteredByIgnore": 2,
+  "estimatedComplexity": "small",
+  "importMap": {
+    "README.md": [],
+    "check-vps.sh": []
+  }
+}

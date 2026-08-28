@@ -1,0 +1,136 @@
+{
+  "version": "1.0.0",
+  "gitCommitHash": "a307756237ec5f9c66787c898ac2f073e18ef83c",
+  "generatedAt": "2026-08-27T16:04:21.993Z",
+  "files": {
+    "README.md": {
+      "filePath": "README.md",
+      "contentHash": "f0c3186b0d3923d564941ee38b3cc05b371d58d26a9f74860571e8faa846c06a",
+      "functions": [],
+      "classes": [],
+      "imports": [],
+      "exports": [],
+      "totalLines": 97,
+      "hasStructuralAnalysis": true
+    },
+    "check-vps.sh": {
+      "filePath": "check-vps.sh",
+      "contentHash": "ac01fb4d4dd6d1468e1b4711cd22e8113c37b26ab02b56f3250610a0d182affb",
+      "functions": [
+        {
+          "name": "repeat",
+          "params": [],
+          "exported": false,
+          "lineCount": 5
+        },
+        {
+          "name": "strip_ansi",
+          "params": [],
+          "exported": false,
+          "lineCount": 1
+        },
+        {
+          "name": "vislen",
+          "params": [],
+          "exported": false,
+          "lineCount": 1
+        },
+        {
+          "name": "rpad",
+          "params": [],
+          "exported": false,
+          "lineCount": 6
+        },
+        {
+          "name": "trunc_vis",
+          "params": [],
+          "exported": false,
+          "lineCount": 6
+        },
+        {
+          "name": "badge",
+          "params": [],
+          "exported": false,
+          "lineCount": 9
+        },
+        {
+          "name": "bar",
+          "params": [],
+          "exported": false,
+          "lineCount": 11
+        },
+        {
+          "name": "chip",
+          "params": [],
+          "exported": false,
+          "lineCount": 10
+        },
+        {
+          "name": "cell",
+          "params": [],
+          "exported": false,
+          "lineCount": 4
+        },
+        {
+          "name": "frame_top",
+          "params": [],
+          "exported": false,
+          "lineCount": 7
+        },
+        {
+          "name": "frame_line",
+          "params": [],
+          "exported": false,
+          "lineCount": 3
+        },
+        {
+          "name": "frame_spread",
+          "params": [],
+          "exported": false,
+          "lineCount": 10
+        },
+        {
+          "name": "rule_segment",
+          "params": [],
+          "exported": false,
+          "lineCount": 5
+        },
+        {
+          "name": "split_heading",
+          "params": [],
+          "exported": false,
+          "lineCount": 6
+        },
+        {
+          "name": "split_line",
+          "params": [],
+          "exported": false,
+          "lineCount": 4
+        },
+        {
+          "name": "frame_bottom",
+          "params": [],
+          "exported": false,
+          "lineCount": 4
+        },
+        {
+          "name": "spin",
+          "params": [],
+          "exported": false,
+          "lineCount": 11
+        },
+        {
+          "name": "render_dashboard",
+          "params": [],
+          "exported": false,
+          "lineCount": 86
+        }
+      ],
+      "classes": [],
+      "imports": [],
+      "exports": [],
+      "totalLines": 401,
+      "hasStructuralAnalysis": true
+    }
+  }
+}
