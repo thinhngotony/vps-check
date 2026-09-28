@@ -6,7 +6,7 @@ A compact, single-file Bash dashboard for VPS health inspection with a 256-color
 
 ```
 ╭─ » VPS HEALTH CHECK ───────────────────────────────────────────────────────────────────────────────────────╮
-│ neborix  Debian 13  qemu  6 cores                                                     2026-08-25 15:53 UTC │
+│ cosmaxis  Debian 13  qemu  6 cores                                                     2026-08-25 15:53 UTC │
 │   OK    CPU supports modern toolchains (Bun, Redis 7+, MongoDB 5+)                                         │
 ├─ SYSTEM ────────────────────────────────────────────┬─ MEMORY ─────────────────────────────────────────────┤
 │ CPU  Intel(R) Xeon(R) CPU E5-2699A v4 @ 2.40GHz     │ Total 15.6 GB  Available 12.3 GB                     │
