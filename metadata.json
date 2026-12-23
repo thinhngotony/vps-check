@@ -1,0 +1,5 @@
+{
+  "name": "VPS Health Check",
+  "description": "Compact VPS health inspection dashboard with CPU ISA verification, live host metrics, disk benchmark, and responsive 17-line terminal frame output.",
+  "requestFramePermissions": []
+}
