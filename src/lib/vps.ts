@@ -22,9 +22,50 @@ export const ISA_V3_REQUIRED = [
   'lzcnt',
 ] as const;
 
-export function evaluateIsaFlags(rawFlags: string[], isLinux = true): IsaEvaluation {
+export const ARM64_CAPABILITIES = ['neon', 'aes', 'sha2', 'crc32'] as const;
+
+export function isArm64Arch(arch: string): boolean {
+  const norm = arch.trim().toLowerCase();
+  return norm === 'arm64' || norm === 'aarch64';
+}
+
+export function normalizeMacCpuFlags(rawFlags: string): string[] {
+  return rawFlags
+    .toLowerCase()
+    .replace(/\bsse4\.1\b/g, 'sse4_1')
+    .replace(/\bsse4\.2\b/g, 'sse4_2')
+    .replace(/\bavx1\.0\b/g, 'avx')
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+export function evaluateIsaFlags(
+  rawFlags: string[],
+  hasFlagSource = true,
+  arch = 'x86_64',
+): IsaEvaluation {
+  if (isArm64Arch(arch)) {
+    const flagSet = new Set(rawFlags.map((f) => f.trim().toLowerCase()).filter(Boolean));
+    const hasExplicit = flagSet.size > 0;
+    const armFlags = ARM64_CAPABILITIES.map((name) => ({
+      name,
+      present: !hasExplicit || flagSet.has(name) || (name === 'neon' && flagSet.has('asimd')),
+    }));
+
+    return {
+      isArm64: true,
+      v2: true,
+      v3: true,
+      v2Flags: armFlags.slice(0, 2),
+      v3Flags: armFlags.slice(2),
+      missing: [],
+      verdict: 'ok',
+      verdictMessage: 'ARM64 CPU supports modern toolchains (Bun, Redis 7+, MongoDB 5+)',
+    };
+  }
+
   const flagSet = new Set(rawFlags.map((f) => f.trim().toLowerCase()).filter(Boolean));
-  const hasFlags = isLinux && flagSet.size > 0;
+  const hasFlags = hasFlagSource && flagSet.size > 0;
 
   const v2Flags = ISA_V2_REQUIRED.map((name) => ({
     name,
@@ -52,6 +93,7 @@ export function evaluateIsaFlags(rawFlags: string[], isLinux = true): IsaEvaluat
   }
 
   return {
+    isArm64: false,
     v2,
     v3,
     v2Flags,
@@ -71,9 +113,56 @@ export function getUsageSeverity(pct: number): 'ok' | 'warn' | 'fail' {
   return 'ok';
 }
 
+export function formatLatencyMs(latencyMs: string, spaced = false): string {
+  const trimmed = latencyMs.trim();
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    return spaced ? `${trimmed} ms` : `${trimmed}ms`;
+  }
+  return '-';
+}
+
+export function parseThroughputMBps(raw: string): number | null {
+  const m = raw.trim().match(/^([0-9]+(?:\.[0-9]+)?)\s*(GB\/s|MB\/s|KB\/s)$/i);
+  if (!m) return null;
+  const val = Number(m[1]);
+  if (!Number.isFinite(val)) return null;
+  const unit = m[2].toLowerCase();
+  if (unit === 'gb/s') return val * 1024;
+  if (unit === 'kb/s') return val / 1024;
+  return val;
+}
+
+export function parseBandwidthMbps(raw: string): number | null {
+  const m = raw.trim().match(/^([0-9]+(?:\.[0-9]+)?)\s*(Gbps|Mbps|Kbps)$/i);
+  if (!m) return null;
+  const val = Number(m[1]);
+  if (!Number.isFinite(val)) return null;
+  const unit = m[2].toLowerCase();
+  if (unit === 'gbps') return val * 1000;
+  if (unit === 'kbps') return val / 1000;
+  return val;
+}
+
+export function parseNumericMetric(raw: string | number): number | null {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  const cleaned = raw.replace(/,/g, '').trim();
+  if (!/^-?\d+(?:\.\d+)?$/.test(cleaned)) return null;
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function compareMetric(
+  left: number | null,
+  right: number | null,
+  direction: 'higher' | 'lower',
+): 'left' | 'right' | 'tie' | null {
+  if (left === null || right === null) return null;
+  if (Math.abs(left - right) < 0.001) return 'tie';
+  if (direction === 'higher') return left > right ? 'left' : 'right';
+  return left < right ? 'left' : 'right';
+}
+
 export function buildSummaryChecks(report: VpsReport): SummaryCheckItem[] {
-  const v2State: CheckState = report.isa.v2 ? 'ok' : 'fail';
-  const v3State: CheckState = report.isa.v3 ? 'ok' : 'fail';
   const netState: CheckState =
     report.network.ipv4 && report.network.ipv4 !== 'N/A' ? 'ok' : 'fail';
   const v6State: CheckState =
@@ -84,11 +173,26 @@ export function buildSummaryChecks(report: VpsReport): SummaryCheckItem[] {
         : 'na';
   const dockerState: CheckState =
     report.runtime.dockerVersion && report.runtime.dockerVersion !== 'none' ? 'ok' : 'na';
-  const aaState: CheckState = report.security.appArmorEnabled ? 'ok' : 'warn';
+  const secState: CheckState = report.security.appArmorEnabled ? 'ok' : 'warn';
+  const secLabel = report.security.securityLabel || 'AppArmor';
+
+  const cpuChecks: SummaryCheckItem[] = report.isa.isArm64
+    ? [{ label: 'ARM64', state: 'ok', detail: 'Native ARMv8' }]
+    : [
+        {
+          label: 'ISA-v2',
+          state: report.isa.v2 ? 'ok' : 'fail',
+          detail: report.isa.v2 ? 'Supported' : 'Missing flags',
+        },
+        {
+          label: 'ISA-v3',
+          state: report.isa.v3 ? 'ok' : 'fail',
+          detail: report.isa.v3 ? 'Supported' : 'Missing flags',
+        },
+      ];
 
   return [
-    { label: 'ISA-v2', state: v2State, detail: report.isa.v2 ? 'Supported' : 'Missing flags' },
-    { label: 'ISA-v3', state: v3State, detail: report.isa.v3 ? 'Supported' : 'Missing flags' },
+    ...cpuChecks,
     { label: 'Network', state: netState, detail: report.network.ipv4 },
     {
       label: 'IPv6',
@@ -106,8 +210,8 @@ export function buildSummaryChecks(report: VpsReport): SummaryCheckItem[] {
       detail: dockerState === 'ok' ? report.runtime.dockerVersion : 'Not installed',
     },
     {
-      label: 'AppArmor',
-      state: aaState,
+      label: secLabel,
+      state: secState,
       detail: report.security.appArmorEnabled ? 'Enabled' : 'Off',
     },
   ];
@@ -196,9 +300,6 @@ export function renderTerminalFrame(report: VpsReport, requestedColumns = 110): 
   const labelMode = W < 88 ? 'compact' : W < 100 ? 'standard' : 'wide';
 
   const summary = buildSummaryChecks(report);
-  const isa2State = summary[0].state;
-  const isa3State = summary[1].state;
-
   const lines: TerminalToken[][] = [];
 
   // Line 1: frame_top
@@ -331,17 +432,32 @@ export function renderTerminalFrame(report: VpsReport, requestedColumns = 110): 
   // CPU / ISA | NETWORK
   pushSplitHeading('CPU / ISA', 'NETWORK');
 
-  pushSplitLine(
-    [...chipTokens('ISA-v2', isa2State), { text: '  ', color: 'light' }, ...chipTokens('ISA-v3', isa3State)],
-    [
-      { text: `${report.network.iface}  `, color: 'muted' },
-      { text: 'IPv4 ', color: 'muted' },
-      { text: report.network.ipv4, color: 'white' },
-    ],
-  );
+  const isaChips: TerminalToken[] = report.isa.isArm64
+    ? [...chipTokens('ARM64', 'ok'), { text: '  ', color: 'light' }, ...chipTokens('NEON/AES', 'ok')]
+    : [
+        ...chipTokens('ISA-v2', report.isa.v2 ? 'ok' : 'fail'),
+        { text: '  ', color: 'light' },
+        ...chipTokens('ISA-v3', report.isa.v3 ? 'ok' : 'fail'),
+      ];
 
-  const flagsLine: TerminalToken[] =
-    report.isa.v3 && report.isa.missing.length === 0
+  const netTopRight: TerminalToken[] = [
+    { text: `${report.network.iface}  `, color: 'muted' },
+    { text: 'IPv4 ', color: 'muted' },
+    { text: report.network.ipv4, color: 'white' },
+  ];
+  if (report.network.downloadSpeed && report.network.downloadSpeed !== '-' && W >= 96) {
+    netTopRight.push({ text: '  DL ', color: 'muted' });
+    netTopRight.push({ text: report.network.downloadSpeed, color: 'green' });
+  }
+
+  pushSplitLine(isaChips, netTopRight);
+
+  const flagsLine: TerminalToken[] = report.isa.isArm64
+    ? [
+        { text: '✓ ', color: 'green' },
+        { text: 'Native 64-bit ARMv8 instruction set', color: 'light' },
+      ]
+    : report.isa.v3 && report.isa.missing.length === 0
       ? [
           { text: '✓ ', color: 'green' },
           { text: 'All required ISA flags present', color: 'light' },
@@ -371,9 +487,9 @@ export function renderTerminalFrame(report: VpsReport, requestedColumns = 110): 
     { text: 'IPv6 ', color: 'muted' },
     ...v6Tokens,
     { text: '  CF ', color: 'muted' },
-    { text: `${report.network.cfLatencyMs}ms`, color: 'white' },
+    { text: formatLatencyMs(report.network.cfLatencyMs), color: 'white' },
     { text: `  ${googleLabel} `, color: 'muted' },
-    { text: `${report.network.googleLatencyMs}ms`, color: 'white' },
+    { text: formatLatencyMs(report.network.googleLatencyMs), color: 'white' },
   ]);
 
   // STORAGE | DISK BENCHMARK
@@ -411,7 +527,7 @@ export function renderTerminalFrame(report: VpsReport, requestedColumns = 110): 
       ? [{ text: report.runtime.dockerVersion, color: 'green' }]
       : [{ text: 'not installed', color: 'dim' }];
 
-  const aaTokens: TerminalToken[] = report.security.appArmorEnabled
+  const secTokens: TerminalToken[] = report.security.appArmorEnabled
     ? [
         { text: '✓', color: 'green' },
         { text: ' enabled', color: 'light' },
@@ -429,15 +545,13 @@ export function renderTerminalFrame(report: VpsReport, requestedColumns = 110): 
         text: `${report.security.cpuVulns}  `,
         color: report.security.cpuVulns === 0 ? 'green' : 'amber',
       },
-      { text: 'AppArmor ', color: 'muted' },
-      ...aaTokens,
+      { text: `${report.security.securityLabel || 'AppArmor'} `, color: 'muted' },
+      ...secTokens,
     ],
   );
 
   // Bottom border
-  lines.push([
-    { text: `╰${'─'.repeat(LEFT_W)}┴${'─'.repeat(RIGHT_W)}╯`, color: 'border' },
-  ]);
+  lines.push([{ text: `╰${'─'.repeat(LEFT_W)}┴${'─'.repeat(RIGHT_W)}╯`, color: 'border' }]);
 
   // Footer summary line (Line 17)
   const footerTokens: TerminalToken[] = [{ text: '  ', color: 'light' }];
@@ -477,10 +591,13 @@ export function formatReportCsv(report: VpsReport): string {
     ['System', 'Cores', report.system.cores],
     ['System', 'Virtualization', report.system.virt],
     ['System', 'Kernel', report.system.kernel],
+    ['System', 'Load Average', report.system.loadAvg],
+    ['System', 'CPU Steal %', report.system.stealPct],
     ['Memory', 'Total GB', report.memory.totalGb.toFixed(1)],
     ['Memory', 'Available GB', report.memory.availableGb.toFixed(1)],
     ['Memory', 'Used %', report.memory.usedPct],
     ['Memory', 'Swap GB', report.memory.swapGb.toFixed(1)],
+    ['CPU / ISA', 'Architecture Class', report.isa.isArm64 ? 'ARM64' : 'x86_64'],
     ['CPU / ISA', 'ISA-v2', report.isa.v2 ? 'pass' : 'fail'],
     ['CPU / ISA', 'ISA-v3', report.isa.v3 ? 'pass' : 'fail'],
     ['CPU / ISA', 'Missing Flags', report.isa.missing.join(' ') || 'none'],
@@ -490,6 +607,7 @@ export function formatReportCsv(report: VpsReport): string {
     ['Network', 'IPv6', report.network.ipv6Status],
     ['Network', 'Cloudflare Latency (ms)', report.network.cfLatencyMs],
     ['Network', 'Google Latency (ms)', report.network.googleLatencyMs],
+    ['Network', 'Download Speed', report.network.downloadSpeed],
     ['Storage', 'Size', report.storage.size],
     ['Storage', 'Type', report.storage.diskType],
     ['Storage', 'Free', report.storage.free],
@@ -497,17 +615,24 @@ export function formatReportCsv(report: VpsReport): string {
     ['Disk Benchmark', 'Sequential Write', report.benchmark.writeSpeed],
     ['Disk Benchmark', 'Sequential Read', report.benchmark.readSpeed],
     ['Disk Benchmark', '4K Random IOPS', report.benchmark.iops4k],
+    ['Disk Benchmark', 'CPU SHA-256', report.benchmark.cpuHashSpeed],
     ['Disk Benchmark', 'Cache Status', report.benchmark.cacheNote],
     ['Runtime', 'Docker', report.runtime.dockerVersion],
+    ['Runtime', 'Listening Ports', report.runtime.openPorts],
+    ['Runtime', 'Failed systemd Units', report.runtime.failedUnits],
     ['Security', 'CPU Vulnerabilities', report.security.cpuVulns],
-    ['Security', 'AppArmor', report.security.appArmorEnabled ? 'enabled' : 'off'],
+    [
+      'Security',
+      report.security.securityLabel || 'AppArmor',
+      report.security.appArmorEnabled ? 'enabled' : 'off',
+    ],
   ];
 
   const header = 'Group,Metric,Value';
   return [header, ...rows.map((r) => r.map(escapeCsv).join(','))].join('\n');
 }
 
-export const PRESET_PROFILES: Record<Exclude<ProfileId, 'live'>, VpsReport> = {
+export const PRESET_PROFILES: Record<Exclude<ProfileId, 'live' | 'imported'>, VpsReport> = {
   'reference-xeon': {
     id: 'reference-xeon',
     sourceLabel: 'Reference Xeon VPS (README)',
@@ -522,6 +647,8 @@ export const PRESET_PROFILES: Record<Exclude<ProfileId, 'live'>, VpsReport> = {
       cores: 6,
       virt: 'qemu',
       kernel: '6.12.101+deb13-amd64',
+      loadAvg: '0.18',
+      stealPct: '0.2',
     },
     memory: {
       totalGb: 15.6,
@@ -551,6 +678,13 @@ export const PRESET_PROFILES: Record<Exclude<ProfileId, 'live'>, VpsReport> = {
       ipv6Status: 'working',
       cfLatencyMs: '8',
       googleLatencyMs: '0',
+      downloadSpeed: '2.4 Gbps',
+      regional: [
+        { region: 'US-East', label: 'Cloudflare', latencyMs: '8' },
+        { region: 'US-East', label: 'Google', latencyMs: '2' },
+        { region: 'SG', label: 'Singapore', latencyMs: '188' },
+        { region: 'EU', label: 'Frankfurt', latencyMs: '86' },
+      ],
     },
     storage: {
       device: '/dev/vda1',
@@ -563,15 +697,86 @@ export const PRESET_PROFILES: Record<Exclude<ProfileId, 'live'>, VpsReport> = {
       writeSpeed: '1.1 GB/s',
       readSpeed: '4.0 GB/s',
       iops4k: '405369',
+      cpuHashSpeed: '612 MB/s',
+      downloadSpeed: '2.4 Gbps',
       cacheNote: 'may be cached',
       sizeMb: 512,
       benchmarkedAt: '2026-08-25 15:53 UTC',
     },
     runtime: {
       dockerVersion: '29.7.2',
+      openPorts: 4,
+      failedUnits: 0,
     },
     security: {
       cpuVulns: 0,
+      securityLabel: 'AppArmor',
+      appArmorEnabled: true,
+    },
+  },
+  'macos-m2': {
+    id: 'macos-m2',
+    sourceLabel: 'Apple M2 Pro (macOS ARM64)',
+    isLive: false,
+    timestampUtc: '2026-10-20 08:26 UTC',
+    system: {
+      hostname: 'macbook-m2pro',
+      os: 'macOS 15.4',
+      osType: 'Darwin',
+      cpu: 'Apple M2 Pro',
+      arch: 'arm64',
+      cores: 10,
+      virt: 'apple-silicon',
+      kernel: '24.4.0',
+      loadAvg: '1.42',
+      stealPct: '0.0',
+    },
+    memory: {
+      totalGb: 16.0,
+      availableGb: 6.4,
+      usedPct: 60,
+      swapGb: 2.0,
+    },
+    isa: evaluateIsaFlags(['neon', 'aes', 'sha2', 'crc32'], true, 'arm64'),
+    network: {
+      iface: 'en0',
+      ipv4: '151.186.178.82',
+      ipv6Status: 'working',
+      cfLatencyMs: '12',
+      googleLatencyMs: '18',
+      downloadSpeed: '840 Mbps',
+      regional: [
+        { region: 'VN / APAC', label: 'Cloudflare', latencyMs: '12' },
+        { region: 'SG', label: 'Singapore', latencyMs: '34' },
+        { region: 'JP', label: 'Tokyo', latencyMs: '64' },
+        { region: 'EU', label: 'Frankfurt', latencyMs: '162' },
+      ],
+    },
+    storage: {
+      device: '/dev/disk3s5',
+      size: '460Gi',
+      diskType: 'SSD',
+      free: '148Gi',
+      usedPct: 68,
+    },
+    benchmark: {
+      writeSpeed: '3.1 GB/s',
+      readSpeed: '5.2 GB/s',
+      iops4k: '198400',
+      cpuHashSpeed: '1840 MB/s',
+      downloadSpeed: '840 Mbps',
+      cacheNote: 'may be cached',
+      sizeMb: 256,
+      benchmarkedAt: '2026-10-20 08:26 UTC',
+    },
+    runtime: {
+      dockerVersion: '29.7.2',
+      openPorts: 3,
+      failedUnits: 0,
+    },
+    security: {
+      cpuVulns: 0,
+      securityLabel: 'SIP',
       appArmorEnabled: true,
     },
   },
@@ -589,6 +794,8 @@ export const PRESET_PROFILES: Record<Exclude<ProfileId, 'live'>, VpsReport> = {
       cores: 2,
       virt: 'kvm',
       kernel: '5.15.0-119-generic',
+      loadAvg: '2.74',
+      stealPct: '11.4',
     },
     memory: {
       totalGb: 2.0,
@@ -603,6 +810,13 @@ export const PRESET_PROFILES: Record<Exclude<ProfileId, 'live'>, VpsReport> = {
       ipv6Status: 'no-egress',
       cfLatencyMs: '44',
       googleLatencyMs: '51',
+      downloadSpeed: '92 Mbps',
+      regional: [
+        { region: 'US-West', label: 'Cloudflare', latencyMs: '44' },
+        { region: 'SG', label: 'Singapore', latencyMs: '215' },
+        { region: 'JP', label: 'Tokyo', latencyMs: '132' },
+        { region: 'EU', label: 'Frankfurt', latencyMs: '178' },
+      ],
     },
     storage: {
       device: '/dev/sda1',
@@ -615,15 +829,20 @@ export const PRESET_PROFILES: Record<Exclude<ProfileId, 'live'>, VpsReport> = {
       writeSpeed: '84 MB/s',
       readSpeed: '142 MB/s',
       iops4k: '3420',
+      cpuHashSpeed: '185 MB/s',
+      downloadSpeed: '92 Mbps',
       cacheNote: 'cache dropped',
-      sizeMb: 512,
+      sizeMb: 256,
       benchmarkedAt: '2026-12-23 14:20 UTC',
     },
     runtime: {
       dockerVersion: 'none',
+      openPorts: 9,
+      failedUnits: 2,
     },
     security: {
       cpuVulns: 3,
+      securityLabel: 'AppArmor',
       appArmorEnabled: false,
     },
   },

@@ -1,29 +1,40 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, Download } from 'lucide-react';
-
-const CLI_SNIPPETS = [
-  {
-    id: 'local',
-    label: 'Run directly on server',
-    command: 'bash check-vps.sh',
-  },
-  {
-    id: 'ssh',
-    label: 'Run over SSH with explicit width',
-    command: 'ssh root@<host> -p <port> "COLUMNS=110 bash /path/to/check-vps.sh"',
-  },
-  {
-    id: 'curl',
-    label: 'One-liner install and run',
-    command: 'curl -fsSL https://raw.githubusercontent.com/thinhngotony/vps-check/master/check-vps.sh | bash',
-  },
-];
+import { copyToClipboard } from '../lib/clipboard';
 
 export function ScriptView() {
   const [scriptText, setScriptText] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const origin =
+    typeof window !== 'undefined' && window.location.origin
+      ? window.location.origin
+      : 'https://your-host';
+
+  const cliSnippets = [
+    {
+      id: 'web-link',
+      label: 'Run on any Linux or macOS host and generate a clickable dashboard link',
+      command: `curl -fsSL ${origin}/check-vps.sh | bash -s -- --web ${origin}`,
+    },
+    {
+      id: 'fast',
+      label: 'Instant check (skip disk & download benchmarks, ~2 seconds)',
+      command: `curl -fsSL ${origin}/check-vps.sh | bash -s -- --fast --web ${origin}`,
+    },
+    {
+      id: 'json',
+      label: 'Machine-readable JSON output for automation or CI',
+      command: 'bash check-vps.sh --json',
+    },
+    {
+      id: 'ssh',
+      label: 'Run over SSH with explicit terminal width',
+      command: 'ssh root@<host> -p <port> "COLUMNS=110 bash /path/to/check-vps.sh"',
+    },
+  ];
 
   useEffect(() => {
     let active = true;
@@ -50,12 +61,10 @@ export function ScriptView() {
   }, []);
 
   const copyText = async (id: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(id);
+    const ok = await copyToClipboard(text);
+    setCopiedId(ok ? id : null);
+    if (ok) {
       setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
-    } catch {
-      setCopiedId(null);
     }
   };
 
@@ -72,22 +81,21 @@ export function ScriptView() {
 
   return (
     <div className="space-y-6">
-      {/* CLI Usage Commands */}
       <section
         aria-label="CLI Usage Commands"
         className="bg-white dark:bg-[#111723] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden"
       >
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Run on Any Linux VPS
+            Single-Command Inspection (Linux, macOS & BSD)
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Pure Bash (≥ 4.0) with standard Linux utilities and zero external dependencies.
+            Supports x86_64 and ARM64 (Apple Silicon / Graviton), native disk + CPU + download benchmarks, and prints a stateless report code to open directly in this dashboard.
           </p>
         </div>
 
         <div className="divide-y divide-slate-200 dark:divide-slate-800">
-          {CLI_SNIPPETS.map((item) => (
+          {cliSnippets.map((item) => (
             <div
               key={item.id}
               className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -123,7 +131,6 @@ export function ScriptView() {
         </div>
       </section>
 
-      {/* Original check-vps.sh Viewer */}
       <section
         aria-label="Original check-vps.sh Source"
         className="bg-white dark:bg-[#111723] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden"

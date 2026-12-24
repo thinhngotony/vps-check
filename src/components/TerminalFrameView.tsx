@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import type { TerminalTokenColor, VpsReport } from '../lib/types';
 import { renderTerminalFrame } from '../lib/vps';
+import { copyToClipboard } from '../lib/clipboard';
 
 interface TerminalFrameViewProps {
   report: VpsReport;
@@ -51,12 +52,10 @@ export function TerminalFrameView({ report }: TerminalFrameViewProps) {
   const frame = useMemo(() => renderTerminalFrame(report, columns), [report, columns]);
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(frame.plainText);
-      setCopied(true);
+    const ok = await copyToClipboard(frame.plainText);
+    setCopied(ok);
+    if (ok) {
       setTimeout(() => setCopied(false), 1800);
-    } catch {
-      setCopied(false);
     }
   };
 

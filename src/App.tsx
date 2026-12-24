@@ -1,24 +1,29 @@
 import { useCallback, useEffect, useState } from 'react';
-import { RefreshCw, Moon, Sun, AlertCircle } from 'lucide-react';
+import { RefreshCw, Moon, Sun, AlertCircle, Link2 } from 'lucide-react';
 import type { DiskBenchmarkResult, ProfileId, VpsReport } from './lib/types';
 import { PRESET_PROFILES } from './lib/vps';
+import { decodeReportHashcode } from './lib/hashcode';
 import { DashboardView } from './components/DashboardView';
 import { TerminalFrameView } from './components/TerminalFrameView';
+import { CompareView } from './components/CompareView';
 import { ExportView } from './components/ExportView';
 import { ScriptView } from './components/ScriptView';
+import { ImportReportDrawer } from './components/ImportReportDrawer';
 
-type ActiveTab = 'dashboard' | 'terminal' | 'export' | 'script';
+type ActiveTab = 'dashboard' | 'terminal' | 'compare' | 'export' | 'script';
 
 const NAV_TABS: { id: ActiveTab; label: string }[] = [
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'terminal', label: 'Terminal Frame' },
+  { id: 'compare', label: 'Compare' },
   { id: 'export', label: 'Export' },
   { id: 'script', label: 'Bash Script' },
 ];
 
-const PROFILE_OPTIONS: { id: ProfileId; label: string }[] = [
+const STATIC_PROFILES: { id: Exclude<ProfileId, 'imported'>; label: string }[] = [
   { id: 'live', label: 'Live Container' },
   { id: 'reference-xeon', label: 'Xeon Debian 13' },
+  { id: 'macos-m2', label: 'Apple M2 Pro' },
   { id: 'legacy-vps', label: 'Legacy VPS' },
 ];
 
@@ -28,7 +33,7 @@ function DashboardSkeleton() {
       aria-label="Loading host inspection"
       className="bg-white dark:bg-[#111723] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden animate-pulse"
     >
-      <div className="px-6 py-5 border-b border-slate-200 dark:border-slate-800 space-y-3">
+      <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 space-y-3">
         <div className="h-5 w-72 rounded bg-slate-200 dark:bg-slate-800" />
         <div className="h-4 w-96 max-w-full rounded bg-slate-200 dark:bg-slate-800" />
       </div>
@@ -36,7 +41,7 @@ function DashboardSkeleton() {
         {Array.from({ length: 8 }).map((_, idx) => (
           <div
             key={idx}
-            className="p-6 border-b border-slate-200 dark:border-slate-800 lg:odd:border-r space-y-3"
+            className="p-5 border-b border-slate-200 dark:border-slate-800 lg:odd:border-r space-y-3"
           >
             <div className="h-3.5 w-24 rounded bg-slate-200 dark:bg-slate-800" />
             <div className="h-4 w-full rounded bg-slate-200 dark:bg-slate-800" />
@@ -53,6 +58,9 @@ export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [profile, setProfile] = useState<ProfileId>('live');
   const [liveReport, setLiveReport] = useState<VpsReport | null>(null);
+  const [importedReport, setImportedReport] = useState<VpsReport | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [hashError, setHashError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -82,6 +90,27 @@ export function App() {
       // ignore storage errors
     }
   }, [theme]);
+
+  // Decode #r=vpsc1... from URL hash on initial load & hashchange
+  const loadFromUrlHash = useCallback(() => {
+    const hash = window.location.hash;
+    if (!hash || !hash.includes('r=')) return;
+    const res = decodeReportHashcode(hash);
+    if (res.ok) {
+      setImportedReport(res.report);
+      setProfile('imported');
+      setActiveTab('dashboard');
+      setHashError(null);
+    } else {
+      setHashError(`Invalid URL report code: ${res.error}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadFromUrlHash();
+    window.addEventListener('hashchange', loadFromUrlHash);
+    return () => window.removeEventListener('hashchange', loadFromUrlHash);
+  }, [loadFromUrlHash]);
 
   const fetchLiveHost = useCallback(async (isManualRefresh = false) => {
     if (isManualRefresh) {
@@ -123,7 +152,15 @@ export function App() {
         throw new Error(body.error || 'Disk benchmark failed');
       }
       const result: DiskBenchmarkResult = await res.json();
-      setLiveReport((prev) => (prev ? { ...prev, benchmark: result } : prev));
+      setLiveReport((prev) =>
+        prev
+          ? {
+              ...prev,
+              benchmark: result,
+              network: { ...prev.network, downloadSpeed: result.downloadSpeed },
+            }
+          : prev,
+      );
     } catch (err) {
       setBenchmarkError(err instanceof Error ? err.message : 'Disk benchmark failed');
     } finally {
@@ -131,15 +168,31 @@ export function App() {
     }
   };
 
+  const handleImportReport = (report: VpsReport, hashcode: string) => {
+    setImportedReport(report);
+    setProfile('imported');
+    setImportOpen(false);
+    setHashError(null);
+    if (activeTab === 'script') setActiveTab('dashboard');
+    try {
+      window.history.replaceState(null, '', `#r=${hashcode}`);
+    } catch {
+      // ignore history errors in sandboxed iframes
+    }
+  };
+
   const activeReport: VpsReport | null =
-    profile === 'live' ? liveReport : PRESET_PROFILES[profile];
+    profile === 'live'
+      ? liveReport
+      : profile === 'imported'
+        ? importedReport
+        : PRESET_PROFILES[profile];
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-[#0B0F17] dark:text-slate-100">
       {/* Top Bar: strict 3-zone contract */}
       <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1420]">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-element brand wordmark */}
           <a
             href="#top"
             onClick={(e) => {
@@ -151,7 +204,6 @@ export function App() {
             VPS Health Check
           </a>
 
-          {/* Zone 2: 4 clean single-line navigation links */}
           <nav aria-label="Primary views" className="hidden md:flex items-center gap-6">
             {NAV_TABS.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -173,12 +225,22 @@ export function App() {
             })}
           </nav>
 
-          {/* Zone 3: Single primary action */}
           <div className="flex items-center shrink-0">
             <button
               type="button"
               onClick={() => {
                 setProfile('live');
+                if (window.location.hash.includes('r=')) {
+                  try {
+                    window.history.replaceState(
+                      null,
+                      '',
+                      window.location.pathname + window.location.search,
+                    );
+                  } catch {
+                    // ignore in sandboxed iframes
+                  }
+                }
                 fetchLiveHost(true);
               }}
               disabled={refreshing}
@@ -220,24 +282,47 @@ export function App() {
           })}
         </nav>
 
-        {/* Workspace Toolbar: Host Profile Selector + Theme Toggle */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-3">
+        {/* Workspace Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Host Profile
             </span>
             <div
               role="group"
               aria-label="Host profile selector"
-              className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-[#111723] border border-slate-200 dark:border-slate-800"
+              className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-[#111723] border border-slate-200 dark:border-slate-800"
             >
-              {PROFILE_OPTIONS.map((opt) => {
+              {importedReport && (
+                <button
+                  type="button"
+                  onClick={() => setProfile('imported')}
+                  aria-pressed={profile === 'imported'}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    profile === 'imported'
+                      ? 'bg-cyan-600 text-white shadow-xs'
+                      : 'text-cyan-700 dark:text-cyan-400 hover:bg-white/60 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  Imported: {importedReport.system.hostname}
+                </button>
+              )}
+              {STATIC_PROFILES.map((opt) => {
                 const selected = profile === opt.id;
                 return (
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => setProfile(opt.id)}
+                    onClick={() => {
+                      setProfile(opt.id);
+                      if (window.location.hash.includes('r=')) {
+                        try {
+                          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+                        } catch {
+                          // ignore in sandboxed iframes
+                        }
+                      }
+                    }}
                     aria-pressed={selected}
                     className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       selected
@@ -252,25 +337,69 @@ export function App() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111723] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {theme === 'dark' ? (
-              <>
-                <Sun className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-                Light Mode
-              </>
-            ) : (
-              <>
-                <Moon className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
-                Dark Mode
-              </>
-            )}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setImportOpen((prev) => !prev)}
+              aria-expanded={importOpen}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                importOpen
+                  ? 'border-cyan-500 bg-cyan-50 dark:bg-cyan-950/50 text-cyan-800 dark:text-cyan-300'
+                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111723] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+              Import Code
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111723] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                  Light Mode
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+                  Dark Mode
+                </>
+              )}
+            </button>
+          </div>
         </div>
+
+        {/* Inline Hashcode Import Drawer */}
+        {importOpen && (
+          <ImportReportDrawer
+            onImport={handleImportReport}
+            onClose={() => setImportOpen(false)}
+          />
+        )}
+
+        {/* URL Hash Error Banner */}
+        {hashError && (
+          <div
+            role="alert"
+            className="px-4 py-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 text-sm flex items-center justify-between gap-4"
+          >
+            <span className="inline-flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              {hashError}
+            </span>
+            <button
+              type="button"
+              onClick={() => setHashError(null)}
+              className="text-xs font-medium underline cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {/* Benchmark Error Alert */}
         {benchmarkError && (
@@ -323,6 +452,13 @@ export function App() {
               />
             )}
             {activeTab === 'terminal' && <TerminalFrameView report={activeReport} />}
+            {activeTab === 'compare' && (
+              <CompareView
+                primaryReport={activeReport}
+                liveReport={liveReport}
+                importedReport={importedReport}
+              />
+            )}
             {activeTab === 'export' && <ExportView report={activeReport} />}
           </>
         ) : null}
@@ -331,7 +467,7 @@ export function App() {
       <footer className="border-t border-slate-200 dark:border-slate-800 mt-auto">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
           <span>vps-check · Compact VPS Health Inspection</span>
-          <span>MIT License · Pure Bash CLI & Web Console</span>
+          <span>MIT License · Linux, macOS & BSD · Stateless Web Console</span>
         </div>
       </footer>
     </div>
